@@ -1,0 +1,67 @@
+======================================================================
+FILE: uci_327/phishing+websites/Training Dataset.arff
+======================================================================
+Rows: 11,055 Columns: 31
+
+Column (first 40):
+ having_IP_Address, URL_Length, Shortining_Service, having_At_Symbol, double_slash_redirecting, Prefix_Suffix, having_Sub_Domain, SSLfinal_State, Domain_registeration_length, Favicon, port, HTTPS_token, Request_URL, URL_of_Anchor, Links_in_tags, SFH, Submitting_to_email, Abnormal_URL, Redirect, on_mouseover, RightClick, popUpWidnow, Iframe, age_of_domain, DNSRecord, web_traffic, Page_Rank, Google_Index, Links_pointing_to_page, Statistical_report, Result
+
+Raw URL / domain column: NONE (features only)
+Date / time column: NONE <-- may be a feature (e.g. domain age), not a collection date
+
+Label column (guessed): 'Result'  <- check this is right
+                1:     6,157  (55.7%)
+               -1:     4,898  (44.3%)
+
+Missing values:none
+
+Duplicate full rows: 5,206
+
+Numeric features: 30 / 30   (values only -1/0/1 -> pre-encoded, cannot recompute from new URLs)
+
+======================================================================
+FILE: uci_phiusiil/phiusiil+phishing+url+dataset/PhiUSIIL_Phishing_URL_Dataset.csv
+======================================================================
+Rows: 235,795 Columns: 56
+
+Column (first 40):
+ FILENAME, URL, URLLength, Domain, DomainLength, IsDomainIP, TLD, URLSimilarityIndex, CharContinuationRate, TLDLegitimateProb, URLCharProb, TLDLength, NoOfSubDomain, HasObfuscation, NoOfObfuscatedChar, ObfuscationRatio, NoOfLettersInURL, LetterRatioInURL, NoOfDegitsInURL, DegitRatioInURL, NoOfEqualsInURL, NoOfQMarkInURL, NoOfAmpersandInURL, NoOfOtherSpecialCharsInURL, SpacialCharRatioInURL, IsHTTPS, LineOfCode, LargestLineLength, HasTitle, Title, DomainTitleMatchScore, URLTitleMatchScore, HasFavicon, Robots, IsResponsive, NoOfURLRedirect, NoOfSelfRedirect, HasDescription, NoOfPopup, NoOfiFrame ...
+
+Raw URL / domain column: ['URL', 'Domain']
+ example: ['https://www.southbankmosaics.com', 'https://www.uni-mainz.de', 'https://www.voicefmradio.co.uk']
+Date / time column: NONE <-- may be a feature (e.g. domain age), not a collection date
+
+Label column (guessed): 'label'  <- check this is right
+                1:   134,850  (57.2%)
+                0:   100,945  (42.8%)
+
+Missing values:none
+
+Duplicate full rows: 0
+Duplicate URLs: 425
+
+Numeric features: 50 / 53
+
+======================================================================
+FILE: mendeley_hannousse/Web_page_phishing_detection/Web_page_phishing_detection/dataset_B_05_2020.csv
+======================================================================
+Rows: 11,430 Columns: 89
+
+Column (first 40):
+ url, length_url, length_hostname, ip, nb_dots, nb_hyphens, nb_at, nb_qm, nb_and, nb_or, nb_eq, nb_underscore, nb_tilde, nb_percent, nb_slash, nb_star, nb_colon, nb_comma, nb_semicolumn, nb_dollar, nb_space, nb_www, nb_com, nb_dslash, http_in_path, https_token, ratio_digits_url, ratio_digits_host, punycode, port, tld_in_path, tld_in_subdomain, abnormal_subdomain, nb_subdomains, prefix_suffix, random_domain, shortening_service, path_extension, nb_redirection, nb_external_redirection ...
+
+Raw URL / domain column: ['url']
+ example: ['http://www.crestonwood.com/router.php', 'http://shadetreetechnology.com/V4/validation/a111aedc8ae390eabcfa130e041a10a4', 'https://support-appleld.com.secureupdate.duilawyeryork.com/ap/89e6a3b4b063b8d/?cmd=_update&dispatch=89e6a3b4b063b8d1b&locale=_']
+Date / time column: NONE <-- may be a feature (e.g. domain age), not a collection date
+
+Label column (guessed): 'status'  <- check this is right
+       legitimate:     5,715  (50.0%)
+         phishing:     5,715  (50.0%)
+
+Missing values:none
+
+Duplicate full rows: 0
+Duplicate URLs: 1
+
+Numeric features: 87 / 87
+

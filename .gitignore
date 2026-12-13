@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Large / generated artefacts
+ml/cache/
+features/cache/
+ml/models/
+*.joblib
+*.pkl
+
+# Raw datasets (download from original sources)
+datasets/mendeley_hannousse/
+datasets/uci_327/
+datasets/uci_phiusiil/
+datasets/newdata_input/
+datasets/processed/phiusiil_clean.csv
+datasets/processed/mendeley_clean.csv
+Collector/data/raw/
+Collector/data/collect.log
+

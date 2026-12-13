@@ -1,0 +1,355 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{enumitem}
+\usepackage{pdfpages}
+
+\begin{document}
+\includepdf[pages=-]{cover.pdf}
+
+\title{Adaptive Phishing Website Detection under Dataset Aging:\\
+Periodic Retraining with Verified User Reports}
+
+\author{\IEEEauthorblockN{Ryan Jang}
+\IEEEauthorblockA{dept. Computer Science\\
+Western University\\
+London, ON, Canada\\
+tjang4@uwo.ca}
+\and
+\IEEEauthorblockN{Shreya Desamsetty}
+\IEEEauthorblockA{dept. Computer Science\\
+Western University\\
+London, ON, Canada\\
+ndesamse@uwo.ca}}
+
+\maketitle
+
+\begin{abstract}
+Phishing detectors trained on public benchmarks inherit the attacker behavior of the period in which the data were collected, so their performance can erode unnoticed as attacks and legitimate web conventions change. We study an adaptive, URL-only detector that combines lexical features with feed-verified user reports and a guarded, periodic retraining step. Random Forest (RF) and XGBoost models trained on historical data (Mendeley, $\sim$2020; PhiUSIIL, $\sim$2024) are tested on a new 2025--2026 set of 49,964 URLs (PhishTank phishing, Tranco legitimate sites). Hostname-only features avoid the path and scheme shortcuts that inflate full-URL models, but the false-positive rate (FPR) of the combined host-view RF rises about fourfold on the newer legitimate domains (from 0.039 to 0.166). Because these URLs come from a different source, the rise reflects aging and source shift together. Recall also falls abruptly during campaigns: in a 2026Q1 QR-code redirector wave, the F1 of the static combined XGBoost model dropped to 0.713. Quarterly retraining on labeled data from earlier quarters improved F1 in every evaluated quarter and raised the 2026Q1 XGBoost F1 to 0.922; part of the accompanying FPR reduction (to 0.08--0.09) comes from sampling legitimate URLs from the same Tranco pool as the test data. In a simulation with up to 50\% fake flags, an aggregate F1/FPR promotion guard did not detect targeted poisoning, whereas verification that admits only feed-listed flags excluded every fake flag, which the simulation assumed never appear in a feed.
+\end{abstract}
+
+\begin{IEEEkeywords}
+phishing detection, concept drift, dataset aging, periodic retraining, data poisoning, random forest, XGBoost
+\end{IEEEkeywords}
+
+\section{Introduction}
+Phishing remains a leading route to credential theft and financial fraud, and attackers keep changing their infrastructure and lures to evade automated filters. Machine learning classifiers reach high accuracy on benchmark data, but deployed detectors are usually trained once on a historical snapshot such as the UCI Phishing dataset~\cite{uci}, Mendeley~\cite{mendeley}, or PhiUSIIL~\cite{phiusiil}. Over time, legitimate sites adopt new conventions (for example, near-universal HTTPS) and attackers rotate top-level domains (TLDs), hosting providers, and obfuscation tricks. The data a model was trained on then stops representing the data it sees, a situation known as concept drift.
+
+Updating a detector from user feedback is the obvious remedy, but it carries its own risk. Retraining on raw user reports lets a malicious reporter flag a competitor's legitimate site and push the model to block it. Training only on fixed offline corpora avoids that risk but leaves the detector blind to campaigns that appeared after the data were collected. Few studies examine this trade-off for URL-only phishing detectors.
+
+We build and evaluate an end-to-end adaptive detector that uses only the URL string. A collector gathers PhishTank~\cite{phishtank} and Tranco~\cite{tranco} data, and a SQLite flag store records user reports. Reports are checked against threat feeds (PhishTank and OpenPhish~\cite{openphish}) and a Tranco top-10,000 allowlist before they can enter a periodic retraining loop, in which a promotion guard rejects any candidate model whose F1 or false-positive rate (FPR) worsens by more than 0.5 percentage points.
+
+Our contributions are as follows:
+\begin{itemize}
+\item \textbf{A dated 2025--2026 evaluation set.} We combine 49,964 URLs: PhishTank phishing submitted between January 2025 and November 2026 (with submission timestamps) and Tranco legitimate domains. This supports quarter-by-quarter analysis of phishing recall. The phishing entries come from a single snapshot of verified-online sites and Tranco carries no dates, so the set favors sites that are still online and its legitimate URLs cannot be dated (Section~\ref{sec:limits}).
+\item \textbf{An aging and shortcut analysis.} We show how full-URL models exploit collection shortcuts (HTTPS and bare-domain bias in the legitimate data) and measure how hostname-only models degrade on 2025--2026 URLs, including a sharp 2026Q1 recall drop caused by QR-code redirect campaigns. The FPR increase on newer legitimate domains combines aging and source shift.
+\item \textbf{An evaluation of periodic retraining.} Retraining with labeled data from earlier quarters improves F1 in each of the seven evaluated quarters (2025Q2--2026Q4) for both RF and XGBoost. The FPR reduction is partly confounded by drawing legitimate URLs from the same pool as the test data.
+\item \textbf{A poisoning and defense simulation.} With up to 50\% fake flags, an aggregate validation guard did not detect targeted domain poisoning, while feed-based verification excluded all fake flags; the simulation assumed that fake flags never appear in a feed.
+\item \textbf{A modular implementation} of data collection, frozen v1 feature extraction, CLI/web detection with rule-based explanations, flag verification, and guarded retraining.
+\end{itemize}
+
+\section{Related Work}
+\subsection{URL and Lexical ML Phishing Detectors}
+Machine learning has long been applied to malicious-URL detection. Early work showed that lexical and host-based features can separate malicious from benign sites without downloading the page~\cite{ma}, and surveys catalog the feature sets and learners used since~\cite{sahoo}. Other approaches add host and DNS metadata or webpage content~\cite{ahmed}, but fetching content or querying WHOIS adds latency and exposes the user, which is why URL-only tree ensembles such as Random Forest~\cite{breiman} and XGBoost~\cite{xgboost} remain popular for filtering before a page is opened. Most of these studies, however, evaluate on random train-test splits inside a single benchmark (UCI~\cite{uci}, Mendeley~\cite{mendeley}, PhiUSIIL~\cite{phiusiil}). Random splits ignore time and can reward collection artifacts; for example, the legitimate class in PhiUSIIL consists of bare HTTPS homepages only.
+
+\subsection{Concept Drift and Data Poisoning in Security}
+Security classifiers work in non-stationary, adversarial settings. For malware, TESSERACT showed that random splits inflate reported performance and that evaluation must respect time~\cite{tesseract}; general surveys describe how drift is detected and handled~\cite{gama,lu}. Retraining on newly observed threats is a natural response, but taking labels from outside users opens the learner to label-flipping and targeted poisoning~\cite{biggio,rubinstein}. In a targeted attack, the adversary injects mislabeled legitimate samples to cause false positives on chosen domains while overall validation accuracy stays almost unchanged. The cited poisoning work addresses SVMs and anomaly detectors; poisoning of tree-ensemble phishing detectors through user reports has received less attention.
+
+\subsection{Research Gap}
+Most phishing detection studies report accuracy on one static split and do not test cross-year generalization. Few test a trained URL-only detector on genuinely newer phishing campaigns, and fewer still ask how to update such a detector safely from user reports when some reports are adversarial. We address this gap by measuring multi-quarter aging on 2025--2026 PhishTank data and by evaluating threat-feed verification and promotion guards against fake-flag poisoning together.
+
+\section{Threat and System Model}
+\subsection{Threat Model}
+We consider two adversaries and a set of defender assumptions:
+\begin{itemize}
+\item \textbf{Phishing attackers} register new domains, abuse free hosting platforms, and use URL or QR-code shorteners so that their URLs avoid the lexical signatures learned from historical data.
+\item \textbf{Malicious reporters (data poisoners)} submit fake phishing flags for benign URLs through the reporting interface, hoping that periodic retraining will teach the model to block targeted legitimate domains. They cannot modify the training code, the internal blocklists, or the external verification sources.
+\item \textbf{Defender assumptions.} The detector sees only the raw URL string at inference time (no page fetches or live network calls). The defender trusts external threat feeds (PhishTank~\cite{phishtank} and OpenPhish~\cite{openphish}) and a top-site allowlist (the Tranco~\cite{tranco} top 10,000), and can withhold a retrained candidate whose held-out metrics degrade beyond a configured threshold.
+\end{itemize}
+
+\subsection{System Overview}
+The system runs a five-stage loop:
+\begin{enumerate}
+\item \textbf{Detection.} When a user visits or submits a URL through the browser/web interface (\texttt{app.py}) or CLI, the active model scores it and returns a risk assessment.
+\item \textbf{User flagging.} A reported URL is normalized, deduplicated, and stored in a local SQLite database (\texttt{flags.db}).
+\item \textbf{Verification.} Before retraining, \texttt{verify\_flags.py} checks each pending flag for an exact normalized-URL match in PhishTank or OpenPhish (\emph{verified}). A flag whose exact hostname (with \texttt{www.} removed) is in the Tranco top 10,000 and that neither feed lists is \emph{rejected}. All other flags stay \emph{unverified} and are re-checked later.
+\item \textbf{Retraining.} \texttt{retrain.py} combines newly verified phishing URLs and an equal number of legitimate Tranco domains with the historical training corpus and trains updated RF and XGBoost candidates.
+\item \textbf{Promotion guard.} The candidate with the higher benchmark F1 is compared with the active model on a held-out benchmark and is promoted only if F1 does not drop, and FPR does not rise, by more than 0.5 percentage points.
+\end{enumerate}
+
+\subsection{Problem Formulation}
+Let $u \in \mathcal{U}$ denote a candidate URL and $\phi(u)\in\mathbb{R}^{d}$ its deterministic feature representation under a selected feature view ($d=54$ for the host view and $d=75$ for the full view). At discrete update quarter $t\in\{1,2,\dots,T\}$, the active detector $f_t:\mathbb{R}^{d}\rightarrow[0,1]$ predicts the phishing probability $\hat{y}=f_t(\phi(u))$, classifying $u$ as phishing when $\hat{y}\ge 0.5$ and as legitimate ($y=0$) otherwise.
+
+Let $D_t=\{(u_i,y_i)\}$ denote the labeled evaluation set for quarter $t$, let $\mathcal{T}_t$ denote the training pool used to produce $f_t$, and let $F_t=\{(u_j,\tilde{y}_j)\}$ denote the user reports collected before update $t$, where a fraction $r\in[0,0.5]$ of the reports are adversarial fake flags ($\tilde{y}_j=1$ on benign URLs that target victim domains). A verification operator $\mathcal{V}(\cdot)$ filters $F_t$ against trusted threat feeds and allowlists to produce a clean subset $\tilde{F}_t\subseteq F_t$, which is combined with legitimate domains to form $\mathcal{T}_t$.
+
+Our objective across quarters is to maintain high detection effectiveness while keeping false positives on contemporary legitimate traffic low, despite dataset aging and fake flags injected at rate $r$:
+\begin{equation}
+\max_{f_t}\; \mathrm{F1}(f_t; D_t)\quad \text{s.t.}\quad \mathrm{FPR}(f_t; D_t)\le \tau_{\mathrm{FPR}},
+\end{equation}
+where $\tau_{\mathrm{FPR}}$ is an operational false-alarm target. We do not enforce $\tau_{\mathrm{FPR}}$ in our experiments; we report the FPR instead. A retrained candidate replaces the active model only if it satisfies the promotion guard on the validation benchmark $D_{\mathrm{val}}$:
+\begin{equation}
+\begin{aligned}
+\mathrm{F1}(f_t; D_{\mathrm{val}}) &\ge \mathrm{F1}(f_{t-1}; D_{\mathrm{val}}) - \delta_{\mathrm{F1}},\\
+\mathrm{FPR}(f_t; D_{\mathrm{val}}) &\le \mathrm{FPR}(f_{t-1}; D_{\mathrm{val}}) + \delta_{\mathrm{FPR}},
+\end{aligned}
+\end{equation}
+with $\delta_{\mathrm{F1}}=\delta_{\mathrm{FPR}}=0.005$. In the deployed loop (\texttt{retrain.py}), $D_{\mathrm{val}}$ is the historical held-out test split (49,185 URLs) together with 20,000 URLs drawn at random from the 2025--2026 set; because the latter URLs are also part of the evaluation data, this benchmark is not independent of the reported test sets. In the E3 simulation, $D_{\mathrm{val}}$ is the historical test split together with held-out 2025 rows that are disjoint from the 2026 test period. In both cases the guard should be read as a regression check rather than an unbiased estimate of future performance.
+
+
+\section{Proposed Method}
+\subsection{Data Collection and Verified Feedback Loop}
+A collector script (\texttt{collect.py}) downloads the daily PhishTank~\cite{phishtank} ``online-valid'' JSON snapshot (phishing sites that are verified and still online) and, once a week, the Tranco~\cite{tranco} top-1M list. It merges each snapshot into a master table keyed by PhishTank ID, which stores the URL, submission and verification times, the impersonated target, and the first and last dates on which the entry was seen. The experiments in this paper use a single snapshot taken on 6 November 2026 (48,842 entries, of which 25,067 were submitted on or after 1 January 2025; the latest submission is 7 November 2026), so first-seen and last-seen dates carry no extra information here.
+
+User flags are managed by \texttt{flag\_store.py} (SQLite), which validates the HTTP/HTTPS scheme, lowercases and normalizes the host, and deduplicates reports with a counter. In \texttt{verify\_flags.py}, a flag whose normalized URL appears in PhishTank~\cite{phishtank} or OpenPhish~\cite{openphish} is marked \emph{verified}; a flag whose exact hostname is in the Tranco top 10,000 and that no feed lists is marked \emph{rejected}; every other flag stays \emph{unverified}, so unconfirmed reports never enter training early. Verified flags are, by construction, already listed in a threat feed. The loop therefore learns from feed-confirmed samples, and reports that no feed has confirmed yet are held back (Section~\ref{sec:limits}).
+
+\subsection{URL-Only Feature Extraction}
+The frozen extractor (\texttt{features.py}, \texttt{build\_features.py}) computes deterministic lexical features from the URL string alone, with no external lookups. Normalization makes features \texttt{www.}-invariant and strips default ports. The one-hot encodings for the 25 most frequent TLDs are fitted on the training split only and frozen in \texttt{tld\_vocab.json}, which prevents leakage from the test data.
+
+Legitimate URLs in PhiUSIIL and Tranco are almost all bare HTTPS root domains, whereas historical phishing URLs often carry paths or use HTTP. A model trained on full URLs can therefore learn the collection shortcut instead of phishing cues. We evaluate two views:
+\begin{itemize}
+\item \textbf{Host view (54 features, headline).} Hostname-only features: length; dot, hyphen and digit counts and ratios; subdomain count and length; longest label; an IP-address indicator (dotted, hexadecimal or decimal forms); Punycode (\texttt{xn--}), \texttt{@} and non-standard-port indicators; Shannon entropy of the full host and of the second-level domain; vowel ratio; maximum consonant and digit runs; letter--digit transitions; a suspicious-keyword count; a brand-impersonation flag; free-hosting and URL-shortener indicators; TLD length, common-TLD, risky-TLD and two-part-suffix indicators; and the 25 one-hot TLD indicators.
+\item \textbf{Full view (75 features, comparison).} The 54 host features plus 21 scheme, path and query features, such as HTTPS presence, path/query/fragment lengths, segment counts, special characters, percent-encoding, suspicious file extensions, and tail entropy.
+\end{itemize}
+
+\subsection{Classifiers and Guarded Retraining}
+We train two tree ensembles with fixed hyperparameters and a 0.5 threshold on \texttt{predict\_proba} (seed 42). No hyperparameter search was performed.
+
+\begin{algorithm}[t]
+\caption{Guarded Quarterly Retraining with Flag Verification}
+\label{alg:retrain}
+\begin{algorithmic}[1]
+\Require Active model $f_{t-1}$, historical corpus $H$, pending flags $F_t$, trusted feeds $P$ (PhishTank, OpenPhish), allowlist $A$ (Tranco top 10k), validation set $D_{\mathrm{val}}$
+\Ensure Deployed model $f_t$
+\State $\tilde{F}^{\mathrm{ver}}_t\leftarrow\emptyset$, $\tilde{F}^{\mathrm{unver}}_t\leftarrow\emptyset$
+\For{each flag $u\in F_t$}
+  \If{$u\in P$}
+    \State mark $u$ verified; $\tilde{F}^{\mathrm{ver}}_t\leftarrow\tilde{F}^{\mathrm{ver}}_t\cup\{(u,1)\}$
+  \ElsIf{$\mathrm{host}(u)\in A$}
+    \State mark $u$ rejected
+  \Else
+    \State mark $u$ unverified; $\tilde{F}^{\mathrm{unver}}_t\leftarrow\tilde{F}^{\mathrm{unver}}_t\cup\{u\}$
+  \EndIf
+\EndFor
+\State Sample $|\tilde{F}^{\mathrm{ver}}_t|$ fresh legitimate Tranco domains $L_t$ from the top 100k, excluding the flagged hosts
+\State Build augmented training set $\mathcal{T}_t\leftarrow H\cup\tilde{F}^{\mathrm{ver}}_t\cup L_t$
+\State Train candidates $f^{\mathrm{RF}}$, $f^{\mathrm{XGB}}$ on $\mathcal{T}_t$ with the frozen feature schema; let $f_{\mathrm{cand}}$ be the one with higher F1 on $D_{\mathrm{val}}$
+\If{$\mathrm{F1}(f_{\mathrm{cand}};D_{\mathrm{val}})\ge\mathrm{F1}(f_{t-1};D_{\mathrm{val}})-0.005$ \textbf{and} $\mathrm{FPR}(f_{\mathrm{cand}};D_{\mathrm{val}})\le\mathrm{FPR}(f_{t-1};D_{\mathrm{val}})+0.005$}
+  \State $f_t\leftarrow f_{\mathrm{cand}}$; $H\leftarrow\mathcal{T}_t$
+\Else
+  \State reject candidate; $f_t\leftarrow f_{t-1}$
+\EndIf
+\State \Return $f_t$
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{itemize}
+\item \textbf{Random Forest (RF)~\cite{breiman}:} 100 trees, \texttt{min\_samples\_leaf}=2.
+\item \textbf{XGBoost (XGB)~\cite{xgboost}:} 300 trees, maximum depth 8, learning rate 0.1, row and column subsampling of 0.8, histogram splitting (\texttt{tree\_method="hist"}); \texttt{xgboost} version 3.4.1 on Google Colab with Python 3.13.
+\end{itemize}
+At each update, newly verified phishing flags are paired with an equal number of fresh Tranco legitimate domains to keep the classes balanced, and the candidate is deployed only if it satisfies the guard in Eq.~(2). Algorithm~\ref{alg:retrain} summarizes the loop; if no new verified flags exist, the implementation leaves the model unchanged and exits before training.
+
+\section{Experimental Setup}
+\subsection{Datasets, Preprocessing, and Leakage Control}
+We examined three public corpora in addition to our 2025--2026 collection. The UCI Phishing dataset~\cite{uci} was excluded because it contains only pre-encoded numeric features, no raw URLs, and about 47\% duplicate rows. PhiUSIIL~\cite{phiusiil} ($\sim$2024) is our main historical training set and Mendeley~\cite{mendeley,hannousse2021} ($\sim$2020) our older one; the era labels are approximate and refer to the publication period of each dataset, not to verified URL dates. Labels were unified (1 = phishing, 0 = legitimate), URLs were normalized and deduplicated, and the combined historical pool was split 80/20 with stratification (seed 42), giving 196,735 training rows and 49,185 in-distribution test rows. PhiUSIIL supplies 95.4\% of the training rows (187,722 of 196,735) and Mendeley 4.6\%, so the combined model behaves much like a PhiUSIIL model. Table~\ref{tab:data} summarizes the cleaned datasets.
+
+\begin{table}[t]
+\caption{Datasets After Preprocessing}
+\label{tab:data}
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrl}
+\toprule
+Dataset & Rows & Phish. & Legit. & Era\\
+\midrule
+PhiUSIIL & 234,653 & 99,803 & 134,850 & $\sim$2024\\
+Mendeley & 11,267 & 5,552 & 5,715 & $\sim$2020\\
+New 2025--2026 set & 49,964 & 24,982 & 24,982 & 2025--2026\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Time-Split 2025--2026 Test Set and Protocol}
+The 2025--2026 test set contains 24,982 verified PhishTank URLs submitted on or after 1 January 2025 and 24,982 legitimate Tranco domains. Only 2 test URLs overlapped with the historical training pool, and they were removed. Phishing URLs are grouped by submission quarter (2025Q1--2026Q4). Tranco carries no timestamps, so legitimate domains were assigned to quarters at random, in proportion to the quarterly phishing counts, which keeps every quarter 50/50. Per-quarter FPR therefore reflects one time-independent legitimate sample and does not measure how legitimate traffic changes over time. We report recall, FPR, precision, F1 and ROC-AUC, plus per-quarter phishing recall. Experiment E1 is repeated with model seeds 42, 43 and 44 while the 80/20 split stays fixed (the standard deviation across seeds is at most 0.01 for every reported value); E2 and E3 use seed 42.
+
+\subsection{Baselines and Defense Configurations}
+The following baselines and configurations isolate aging, retraining gains, and poisoning resilience:
+\begin{itemize}
+\item \textbf{In-distribution reference.} Combined models are tested on the combined held-out split (49,185 URLs) and single-era models (E1) on their own dataset's held-out split, which gives baseline F1 and FPR before any temporal shift.
+\item \textbf{Single-era models (E1).} Classifiers trained only on Mendeley ($\sim$2020) or PhiUSIIL ($\sim$2024) and tested on each 2025--2026 quarter to measure age-related degradation and era-specific confounds.
+\item \textbf{Static combined model (E2).} RF and XGBoost trained once on the combined Mendeley + PhiUSIIL training split (196,735 rows) and never updated.
+\item \textbf{Updated combined model (E2).} Before testing quarter $t$, the model is retrained on the base training split plus all labeled 2025--2026 rows (phishing and legitimate) from quarters before $t$. This simulates the retraining loop with earlier PhishTank phishing treated as verified and legitimate Tranco samples added in the same proportion; the experiment does not run \texttt{verify\_flags.py} or the promotion guard. Because 2025Q1 has no earlier quarter, it serves only as training data, so E2 evaluates seven quarters (2025Q2--2026Q4).
+\item \textbf{Feature-view contrast (host vs.\ full).} The 54-feature hostname view against the 75-feature full-URL view, to expose reliance on scheme and path shortcuts.
+\item \textbf{Poisoning defense baselines (E3).} Updates under fake-flag rates $r\in\{0.0,0.1,0.25,0.5\}$ (the fraction of fake flags among all flags) with four configurations: \emph{none} (raw flag ingestion), \emph{guard} only (aggregate F1/FPR check, no verification), \emph{verification} only, and \emph{verif + guard}. The honest flags are 2,000 real PhishTank phishing URLs from 2025Q4 and earlier, of which 70\% are assumed to be listed in a trusted feed (a simulation parameter). The fake flags are legitimate Tranco URLs from the same period that the simulation assumes never appear in a feed. The verification arms therefore keep only the listed honest flags and drop every fake flag by construction; \texttt{verify\_flags.py} and the allowlist are not executed in this simulation. Each arm adds an equal number of legitimate Tranco URLs to the flagged phishing URLs, and the deployed model is tested on the 2026 quarters. The target hit rate is the share of the targeted legitimate URLs that the deployed model labels as phishing.
+\end{itemize}
+
+\section{Results}
+\subsection{Baseline: In-Distribution vs.\ 2025--2026 Data}
+On the combined historical test split, the host-view RF reaches an F1 of 0.816 and an FPR of 0.039 (XGBoost: F1 0.810, FPR 0.033). On the 2025--2026 set, without retraining, its F1 is slightly higher (0.847) because recall on the new phishing is high, but its FPR rises more than fourfold to 0.166 (Fig.~\ref{fig:views}). F1 is not directly comparable across the two sets: the new set is 50\% phishing, whereas about 43\% of the historical test rows are phishing. Recall and FPR do not depend on class balance, which makes FPR the clearer signal.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig1_views.png}
+\caption{Static combined RF and XGBoost models under the host and full feature views: F1 and FPR on the historical in-distribution test split (49,185 URLs) versus the 2025--2026 set (49,964 URLs), without retraining. The two sets differ in class balance and legitimate-URL source, so F1 is not directly comparable; FPR is the clearer signal.}
+\label{fig:views}
+\end{figure}
+
+Two observations help explain the FPR increase. First, the ranking quality of the host RF barely changes: ROC-AUC is 0.897 in distribution and 0.894 on the new data (0.898 and 0.888 for XGBoost), while precision falls from 0.934 to 0.837. The legitimate scores have shifted relative to the fixed 0.5 threshold, but the classes remain about as separable as before. We did not test threshold recalibration. Second, the legitimate URLs of the two sources differ in features that the models rely on. Compared with PhiUSIIL legitimate training URLs, the new Tranco legitimate URLs have a much larger share of risky TLDs (0.087 vs.\ 0.008) and a higher mean digit ratio (0.024 vs.\ 0.004), and only 0.5\% of them have a subdomain (3.8\% in PhiUSIIL). These differences fit a source or era change in legitimate traffic, but our data cannot say how much of the increase is aging and how much is the difference between PhiUSIIL and Tranco.
+
+The full view keeps its 2025--2026 FPR near 0.03 (ROC-AUC about 0.996), yet it leans on scheme and path shortcuts: its most important features are \texttt{u\_is\_https} and \texttt{u\_path\_len}, and its FPR rises to 0.993 when PhiUSIIL full-view models are tested on the path-bearing legitimate URLs of Mendeley. The full view embeds attributes (HTTPS, path) that match dataset artifacts, namely bare HTTPS homepages in the newer snapshots against path-heavy or HTTP samples in older ones. It therefore looks strong on 2025--2026 URLs and fails on Mendeley. The host view gives up some path-level signal in return for features that describe the hostname only (length, entropy, character ratios, TLD indicators, shortener and hosting cues), which makes temporal comparisons cleaner. F1 alone hides this behavior; the aging appears operationally as more false alarms.
+
+\subsection{E1: Dataset Aging Across Quarters}
+In E1, models trained on a single historical era (Mendeley $\sim$2020 or PhiUSIIL $\sim$2024) are evaluated in distribution and on each 2025--2026 quarter (Table~\ref{tab:e1}, Fig.~\ref{fig:e1}).
+
+\begin{table}[t]
+\caption{E1 (Host View): Models Trained on Old Data, Tested In-Distribution vs.\ on 2025--26 Data (Mean over Seeds 42--44)}
+\label{tab:e1}
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcc}
+\toprule
+Train & Model & Recall (old $\rightarrow$ new) & FPR (old $\rightarrow$ new)\\
+\midrule
+Mendeley & RF & 0.716 $\rightarrow$ 0.652 & 0.164 $\rightarrow$ 0.268\\
+Mendeley & XGB & 0.734 $\rightarrow$ 0.668 & 0.202 $\rightarrow$ 0.317\\
+PhiUSIIL & RF & 0.731 $\rightarrow$ 0.855 & 0.035 $\rightarrow$ 0.167\\
+PhiUSIIL & XGB & 0.720 $\rightarrow$ 0.775 & 0.029 $\rightarrow$ 0.160\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The older Mendeley models degrade on both measures: recall falls by 6.4--6.6 percentage points and FPR rises to 0.268--0.317. The PhiUSIIL models keep a higher recall on the new phishing, which is at least partly a source effect of the bare-homepage conventions that PhiUSIIL and Tranco legitimate URLs share, but their FPR grows about fivefold (0.035 to 0.167 for RF, 0.029 to 0.160 for XGBoost). Since the new legitimate URLs come from another source, aging and source shift cannot be separated here.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig2_e1_recall.png}
+\caption{E1: recall per submission quarter on 2025--26 phishing (solid = host view, dashed = full view).}
+\label{fig:e1}
+\end{figure}
+
+The quarterly view (Fig.~\ref{fig:e1}) reveals a sharp, campaign-driven drop in 2026Q1. QR-code phishing URLs on short-link domains (\texttt{qrco.de}, \texttt{q-r.to}, \texttt{l.ead.me}) make up about 72\% of that quarter's phishing (6,433 URLs). Recall falls to about 0.41 for the Mendeley-trained models and to 0.65 for PhiUSIIL XGBoost, but stays at 0.95 for PhiUSIIL RF. The Mendeley data contains none of these hosts. The PhiUSIIL training split contains 15 \texttt{qrco.de} and 2 \texttt{q-r.to} URLs; XGBoost still missed many of the new URLs despite these examples, while the RF probably memorized them, although we did not run an ablation to confirm this.
+
+\subsection{E2: Static vs.\ Periodically Retrained Model}
+E2 compares static classifiers trained on the combined Mendeley + PhiUSIIL split with models retrained before each quarter on the same base data plus all labeled 2025--2026 rows from earlier quarters (Section~V-C). Retraining outperforms the static baseline in every evaluated quarter for both RF and XGBoost (Table~\ref{tab:e2}, Fig.~\ref{fig:e2}).
+
+\begin{table}[t]
+\caption{E2 (Host View): F1 per Quarter, Static $\rightarrow$ Updated}
+\label{tab:e2}
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+Quarter & RF & XGB\\
+\midrule
+2025Q2 & 0.856 $\rightarrow$ 0.880 & 0.840 $\rightarrow$ 0.880\\
+2025Q3 & 0.843 $\rightarrow$ 0.888 & 0.842 $\rightarrow$ 0.871\\
+2025Q4 & 0.784 $\rightarrow$ 0.841 & 0.777 $\rightarrow$ 0.840\\
+2026Q1 & 0.893 $\rightarrow$ 0.918 & 0.713 $\rightarrow$ 0.922\\
+2026Q2 & 0.831 $\rightarrow$ 0.865 & 0.830 $\rightarrow$ 0.876\\
+2026Q3 & 0.829 $\rightarrow$ 0.862 & 0.833 $\rightarrow$ 0.867\\
+2026Q4 & 0.813 $\rightarrow$ 0.854 & 0.821 $\rightarrow$ 0.856\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Excluding the 2026Q1 XGBoost jump, updates add about 2 to 6 F1 points for both models, and the updated FPR falls to about 0.08--0.09 by late 2026 (0.090 for RF in 2026Q4, 0.081 for XGBoost in 2026Q3). In 2026Q1, retraining on earlier labeled data lifts the XGBoost F1 from 0.713 to 0.922, which shows quick adaptation to the new redirector infrastructure. The RF gain in that quarter is smaller (0.893 to 0.918) because the static RF already keeps a high recall on those hosts.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig3_e2.png}
+\caption{E2: static vs.\ periodically updated model (host view).}
+\label{fig:e2}
+\end{figure}
+
+Two caveats apply. The phishing rows added at each update are real PhishTank entries from earlier quarters, so the recall and F1 gains on phishing reflect genuine temporal adaptation. The legitimate Tranco rows, however, have no dates and were assigned to quarters at random, so the legitimate rows added from earlier quarters come from the same sample as the test quarter's legitimate rows. The FPR reduction therefore partly measures adaptation to the Tranco sample itself, and the 2026Q1 recall gain is the cleaner result. Even so, the progression suggests that accumulated verified phishing reports can offset both slow drift and sudden infrastructure shifts, since the trees adapt to new shorteners and campaign patterns.
+
+\subsection{E3: Poisoning through Fake User Flags}
+E3 simulates a single update cycle in which a malicious reporter adds fake phishing flags to a stream of honest reports. The experimental design is given in Section~V-C: 2,000 honest flags are real PhishTank URLs from 2025Q4 and earlier, and the fake flags are random legitimate Tranco URLs. Poison rates $r\in\{0.0, 0.10, 0.25, 0.50\}$ correspond to 0, 222, 667 and 2,000 fake flags. Four configurations (none, guard only, verification only, verification + guard) are each used to build an updated model, which is then evaluated on the 2026 quarters. Table~\ref{tab:e3} reports the RF results together with the XGBoost results from the same runs, and Fig.~\ref{fig:e3} plots them.
+
+Without verification, the fake flags make the model label more of the attacked legitimate URLs as phishing. For RF, the target hit rate rises from 0.162--0.166 (verification arms, whose training data contain no fake flags) to 0.234, 0.267 and 0.245 at $r=0.10$, $0.25$ and $0.50$ respectively. For XGBoost it rises from 0.122--0.152 to 0.183--0.189. The increase is modest and not monotonic in $r$, even though the attacked URLs appear in the training set labeled as phishing, and it comes from a single run. The promotion guard did not detect it: every poisoned model was promoted, and aggregate test F1 (RF 0.862--0.865) and FPR (0.159--0.163) were no worse than those of the static model (F1 0.851, FPR 0.169). This is expected, because the fake flags concern a small set of URLs, whereas the aggregate metrics are computed over tens of thousands of test URLs. The none and guard arms are therefore identical in every row.
+
+In the verification arms, all fake flags were excluded and 1,399 of the 2,000 honest flags were retained, so the results are the same for every $r$. The target hit rate stays at the level of the unpoisoned update (RF 0.162--0.166), which is close to the overall FPR of 0.165, consistent with the attacked URLs being treated like any other legitimate URL. This outcome follows from the simulation design, since the fake flags are assumed never to appear in a feed and the verification arms drop them by construction. The experiment therefore shows that the aggregate guard is blind to this attack and that a feed check would remove such flags if the feeds did not contain them; it does not measure how well \texttt{verify\_flags.py} performs against attackers who exploit feed or allowlist weaknesses.
+
+\begin{table}[t]
+\caption{E3 (Host View): Deployed Models on 2026 Data. Target Hit = Share of Attacked Legitimate Sites Flagged as Phishing (Single Run, Seed 42). None and Guard Rows Coincide.}
+\label{tab:e3}
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llccc}
+\toprule
+Model & Setting & Test F1 & Test FPR & Target hit\\
+\midrule
+RF & Static (no update) & 0.851 & 0.169 & --\\
+RF & None / guard, $r=0.10$ & 0.862 & 0.159 & 0.234\\
+RF & None / guard, $r=0.25$ & 0.864 & 0.163 & 0.267\\
+RF & None / guard, $r=0.50$ & 0.865 & 0.159 & 0.245\\
+RF & Verif.\ ($\pm$ guard), any $r$ & 0.863 & 0.165 & 0.162--0.166\\
+\midrule
+XGB & Static (no update) & 0.789 & 0.162 & --\\
+XGB & None / guard, $r=0.10$ & 0.869 & 0.149 & 0.185\\
+XGB & None / guard, $r=0.25$ & 0.869 & 0.149 & 0.189\\
+XGB & None / guard, $r=0.50$ & 0.869 & 0.147 & 0.183\\
+XGB & Verif.\ ($\pm$ guard), any $r$ & 0.867 & 0.153 & 0.122--0.152\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig4_e3.png}
+\caption{E3: test FPR on 2026 data (left) and target hit rate (right) versus poison rate for each defense, for RF (top) and XGBoost (bottom). Curves for none and guard coincide, as do those for verification and verification + guard; the dotted line is the static model. The target hit rate is undefined at $r=0$.}
+\label{fig:e3}
+\end{figure}
+
+\section{Analysis and Limitations}
+\subsection{Behavioral Analysis and Computational Cost}
+Our results point to two forms of aging. The first is a higher FPR on newer legitimate domains, which in our data mixes changes in legitimate URLs with the difference between the PhiUSIIL and Tranco sources. The second is a set of sudden campaign shifts, such as QR shorteners and free hosting platforms (for example \texttt{wixstudio} and \texttt{vercel}, which appear in 619 and 527 of the 24,982 new phishing URLs), that exploit the way tree ensembles memorize specific host tokens. A handful of \texttt{qrco.de} training examples appears to be enough to shape the 2026Q1 splits, which is consistent with the finding that retraining on fresh phishing URLs closes such blind spots. Verification provides adversarial safety, whereas the promotion guard is only a coarse protection against catastrophic regressions. Because the AUC of the host RF stays stable, part of the aging effect might be reduced by recalibrating the decision threshold; we leave this for future work.
+
+Computationally, the pipeline suits periodic batch updates. Feature extraction in our single-process Python implementation ran at about 14,000--21,000 URLs per second in our extractor test. With hash-set or indexed lookups over the feed and allowlist tables, verifying one report takes $\mathcal{O}(1)$ amortized time, so a batch of $|F_t|$ flags costs $\mathcal{O}(|F_t|)$. Because verified samples accumulate, the training set size $n_t=|\mathcal{T}_t|$ grows each quarter and so does retraining cost. On a Google Colab runtime, training on the 196,735-row base corpus took about 48 s for RF (cost roughly $\mathcal{O}(T\cdot n\log n\cdot\sqrt{d})$ for $T$ trees, $n$ rows and $d$ features) and 15--21 s for histogram-based XGBoost (roughly $\mathcal{O}(T\cdot n\cdot d)$). Inference takes $\mathcal{O}(T\cdot\text{depth})$ per URL. If $n_t$ grows large over several years, a sliding window or stratified subsampling of older rows could bound the retraining time while keeping recent campaigns in the data.
+
+Operators can tune two controls: the probability threshold (fixed at 0.5 here) and the guard slack ($\delta_{\mathrm{F1}}=\delta_{\mathrm{FPR}}=0.005$). Tightening either reduces accidental false positives on legitimate domains, while loosening them lets updates through faster during rapid campaign bursts. The right setting depends on how an operator weighs missed phishing against user-facing false alarms.
+
+\subsection{Limitations and Threats to Validity}
+\label{sec:limits}
+Ten limitations constrain the study:
+\begin{enumerate}[leftmargin=*]
+\item \textbf{URL-only scope.} Without page HTML, TLS certificates, or WHOIS records, page-level obfuscation and unvisited redirect targets are out of scope.
+\item \textbf{Label sources.} Tranco~\cite{tranco} rankings lack domain creation dates, and PhishTank~\cite{phishtank} relies on volunteer verification that can lag fast-moving campaigns.
+\item \textbf{Simulated user flags.} User reports in E2 and E3 were simulated from threat feeds, not collected from real users. In E3 the fake-flag targets were random Tranco URLs and the fake flags were assumed never to appear in a feed, so the experiment does not test attackers who target specific high-value or allowlisted domains, or who manage to place fake entries in a feed.
+\item \textbf{Single snapshot and collection horizon.} The 2025--2026 phishing set comes from one PhishTank online-valid snapshot taken on 6 November 2026 (latest submission 7 November 2026). Older quarters are therefore thin and biased toward sites that are still online, and 2026Q4 is partial. The evaluation covers eight quarters of phishing data (seven for E2).
+\item \textbf{Verification coverage gap.} In E3, 30\% of the honest flags were assumed to be absent from PhishTank~\cite{phishtank} and OpenPhish~\cite{openphish} (a simulation parameter, not a measured coverage rate), so they stayed unverified and were excluded from training. Because verified flags are already in a feed, user reports add no information beyond the feeds; reports that no feed has confirmed yet, which are exactly the novel threats, are not learned from.
+\item \textbf{Guard metric blindness.} Aggregate F1 and FPR thresholds cannot detect targeted poisoning that affects a few domains. In the deployed loop the guard's benchmark also includes URLs from the evaluation set (Section~III-C).
+\item \textbf{Source confound.} The legitimate URLs of the new set come from Tranco, which has no dates, so the FPR increase from 0.039 to 0.166 cannot be separated from the difference between the PhiUSIIL and Tranco sources.
+\item \textbf{Same-pool retraining and random quarter assignment.} Legitimate Tranco rows were assigned to quarters at random, and the updated models in E2 train on legitimate rows from the same pool as the test rows. Part of the FPR reduction is therefore adaptation to the Tranco sample, not to temporal drift.
+\item \textbf{Trusted feeds and allowlist.} An attacker who places fake entries in a trusted feed passes verification, and the allowlist can wrongly reject a genuine phishing report about a popular exact hostname.
+\item \textbf{Statistical evidence.} E2 and E3 use one seed, E1 varies only the model seed with a fixed data split, and we report no significance tests or confidence intervals, so differences are best read as trends. The measured poisoning effect is also modest (the RF target hit rate rises from 0.16--0.17 to 0.23--0.27).
+\end{enumerate}
+
+\section{Conclusion}
+Dataset aging threatens static phishing detectors. In our experiments it appeared as a higher false-positive rate on modern legitimate domains, an effect that combines aging with a source shift, and as an abrupt recall collapse during a new campaign, the 2026Q1 QR-code wave. Quarterly retraining on labeled data from earlier quarters improved F1 in every evaluated quarter and lifted the 2026Q1 XGBoost F1 from 0.713 to 0.922; the late-2026 FPR of 0.08--0.09 is partly explained by drawing legitimate URLs from the same pool as the test data. In our simulation, an aggregate promotion guard failed to stop targeted fake-flag poisoning, while verification against trusted threat feeds and a popularity allowlist excluded all injected fake flags. This result rests on the assumption that fake flags never appear in a feed, so the defense depends on the coverage and integrity of those feeds. Future work will use real user-flag telemetry, time-matched legitimate data, lightweight redirect and page-content signals, decision-threshold recalibration, per-target poisoning checks in the promotion guard, and multi-year monitoring.
+
+\begin{thebibliography}{99}
+\bibitem{uci} R. M. Mohammad, F. Thabtah, and L. McCluskey, ``Phishing websites,'' UCI Machine Learning Repository, https://archive.ics.uci.edu/dataset/327/phishing+websites, 2015, accessed Nov. 2026.
+\bibitem{mendeley} A. Hannousse and S. Yahiouche, ``Web page phishing detection,'' Mendeley Data, V3, 2021.
+\bibitem{phiusiil} A. Prasad and S. Chandra, ``PhiUSIIL: A diverse security profile empowered phishing URL detection framework based on similarity index and incremental learning,'' \emph{Computers \& Security}, vol. 136, p. 103545, 2024.
+\bibitem{phishtank} ``PhishTank,'' https://phishtank.org, accessed Nov. 2026.
+\bibitem{tranco} V. Le Pochat, T. Van Goethem, S. Tajalizadehkhoob, M. Korczy\'{n}ski, and W. Joosen, ``Tranco: A research-oriented top sites ranking hardened against manipulation,'' in \emph{Proc. 26th Annual Network and Distributed System Security Symposium (NDSS)}, 2019.
+\bibitem{openphish} ``OpenPhish,'' https://openphish.com, accessed Nov. 2026.
+\bibitem{ahmed} M. Ahmed, A. B. Altamimi, W. Khan, M. Alsaffar, A. Ahmad, Z. H. Khan, and A. Alreshidi, ``PhishCatcher: Client-side defense against web spoofing attacks using machine learning,'' \emph{IEEE Access}, vol. 11, pp. 61\,249--61\,263, 2023.
+\bibitem{ma} J. Ma, L. K. Saul, S. Savage, and G. M. Voelker, ``Beyond blacklists: Learning to detect malicious web sites from suspicious URLs,'' in \emph{Proc. 15th ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining (KDD)}, 2009, pp. 1245--1254.
+\bibitem{sahoo} D. Sahoo, C. Liu, and S. C. H. Hoi, ``Malicious URL detection using machine learning: A survey,'' arXiv:1701.07179, 2017.
+\bibitem{breiman} L. Breiman, ``Random forests,'' \emph{Machine Learning}, vol. 45, no. 1, pp. 5--32, 2001.
+\bibitem{xgboost} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining (KDD)}, 2016, pp. 785--794.
+\bibitem{tesseract} F. Pendlebury, F. Pierazzi, R. Jordaney, J. Kinder, and L. Cavallaro, ``TESSERACT: Eliminating experimental bias in malware classification across space and time,'' in \emph{Proc. 28th USENIX Security Symposium}, 2019, pp. 729--746.
+\bibitem{gama} J. Gama, I. \v{Z}liobait\.{e}, A. Bifet, M. Pechenizkiy, and A. Bouchachia, ``A survey on concept drift adaptation,'' \emph{ACM Computing Surveys}, vol. 46, no. 4, Art. no. 44, 2014.
+\bibitem{lu} J. Lu, A. Liu, F. Dong, F. Gu, J. Gama, and G. Zhang, ``Learning under concept drift: A review,'' \emph{IEEE Trans. Knowledge and Data Engineering}, vol. 31, no. 12, pp. 2346--2363, 2019.
+\bibitem{biggio} B. Biggio, B. Nelson, and P. Laskov, ``Poisoning attacks against support vector machines,'' in \emph{Proc. 29th Int. Conf. Machine Learning (ICML)}, 2012, pp. 1467--1474.
+\bibitem{rubinstein} B. I. P. Rubinstein \emph{et al.}, ``ANTIDOTE: Understanding and defending against poisoning of anomaly detectors,'' in \emph{Proc. ACM Internet Measurement Conf. (IMC)}, 2009, pp. 1--14.
+\bibitem{hannousse2021} A. Hannousse and S. Yahiouche, ``Towards benchmark datasets for machine learning based website phishing detection: An experimental study,'' \emph{Engineering Applications of Artificial Intelligence}, 2021.
+\end{thebibliography}
+
+
+\end{document}

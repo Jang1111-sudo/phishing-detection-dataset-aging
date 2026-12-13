@@ -1,0 +1,37 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs,array,parskip}
+\usepackage[T1]{fontenc}
+\pagestyle{empty}
+\begin{document}
+\begin{center}
+{\large CS 9833: Machine Learning in Cybersecurity}\\[2pt]
+Western University\\[28pt]
+{\LARGE\bfseries Adaptive Phishing Website Detection under Dataset Aging:\\[4pt]
+Periodic Retraining with Verified User Reports}\\[18pt]
+{\large Course Project Report}\\[2pt]
+December 2026
+\end{center}
+\vspace{18pt}
+
+\section*{Team Members}
+\begin{tabular}{@{}ll@{}}
+Ryan Jang & tjang4@uwo.ca\\
+Shreya Desamsetty & ndesamse@uwo.ca
+\end{tabular}
+
+\section*{Contributions of Each Team Member}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.6in}>{\raggedright\arraybackslash}p{4.8in}@{}}
+\toprule
+\textbf{Team member} & \textbf{Contributions}\\
+\midrule
+Ryan Jang & Dataset collection and comparison (PhishTank and Tranco collector, \texttt{Collect.py}); data cleaning, preprocessing and train/test splits; dataset-aging analysis; user flag store, flag verification against PhishTank/OpenPhish, and the guarded retraining loop; presentation slides 1--6, 12--13, 16 and 17.\\[6pt]
+Shreya Desamsetty & URL-only feature analysis and extraction (frozen v1 extractor, host and full views); Random Forest and XGBoost classifiers; evaluation (accuracy, precision, recall, F1, FPR, ROC-AUC); detection component (command line, web page, Chrome extension) and model integration; presentation slides 7--11, 14--15 and 18--21.\\[6pt]
+Both members & Design and running of experiments E1 (dataset aging), E2 (static versus periodically retrained models) and E3 (poisoning through fake flags); analysis of results; writing and revision of this report.\\
+\bottomrule
+\end{tabular}
+
+\vspace{14pt}
+\textbf{Code and data archive:} the accompanying archive contains the collector, feature extractor, experiment scripts, processed datasets and result files, with a README describing how to reproduce the results.
+\end{document}

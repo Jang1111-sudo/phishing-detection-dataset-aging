@@ -113,6 +113,126 @@ LaTeX source of the paper (`main.tex`), cover page (`cover.tex`, `cover.pdf`) an
 Requirements: Python 3 with `numpy`, `pandas`, `scikit-learn`, `xgboost`, `joblib`, `matplotlib` (and `requests` for the collector).
 Reported results were produced on Google Colab (Python 3.13, xgboost 3.4.1).
 
+##Personal Contribution
+
+1. Division of responsibilities
+   
+Person 1 (Ryan) : Dataset management and model adaptability
+
+Primary focus: Addressing dataset aging and implementing the user-assisted updating mechanism.
+
+1. Dataset collection and comparison
+
+•	Collect phishing website datasets from Mendeley Data, PhishTank, and the UCI Machine Learning Repository.
+
+•	Compare datasets based on size, features, collection dates, label quality, and class distribution.
+
+•	Identify the most suitable dataset or combination of datasets for the project.
+
+3. Data preprocessing
+   
+•	Clean the selected datasets.
+
+•	Remove duplicate and incomplete records.
+
+•	Handle missing values and ensure consistent feature formats.
+
+•	Prepare training and testing datasets.
+
+5. Dataset aging analysis
+   
+•	Investigate how the age of a dataset affects phishing detection performance.
+
+•	Perform chronological data splitting to evaluate the model on newer phishing samples.
+
+•	Compare performance using older and newer data.
+
+7. User-assisted phishing reporting
+
+•	Implement a feature that allows users to flag suspicious or phishing websites.
+
+•	Collect the reported URLs.
+
+•	Verify reported websites using trusted phishing intelligence sources before adding them to the dataset.
+
+9. Periodic model updating
+    
+•	Add verified new samples to the training dataset.
+
+•	Implement periodic model retraining.
+
+•	Compare the performance of the original model with the updated model.
+
+
+Person 2 (Shreya) : Machine learning and phishing detection
+
+Primary focus: Developing and evaluating the machine learning-based detection component.
+
+1. Feature analysis and extraction
+   
+•	Identify relevant features for phishing website detection.
+
+•	Extract and prepare the features required by the selected datasets.
+
+•	Ensure feature consistency across datasets.
+
+3. Classifier implementation
+   
+•	Implement the Random Forest (RF) classifier.
+
+•	Implement the XGBoost classifier.
+
+•	Train both classifiers using the prepared datasets.
+
+5. Model evaluation
+   
+•	Evaluate both classifiers using:
+
+o	Accuracy
+
+o	Precision
+
+o	Recall
+
+o	F1-score
+
+o	False positive rate
+
+•	Compare their performance and identify the more suitable classifier.
+
+7. Phishing detection component
+   
+•	Develop the detection mechanism that classifies websites as phishing or legitimate.
+
+•	Integrate the selected classifier into the detection system.
+
+•	Display detection results and warnings to users.
+
+9. Model integration
+    
+•	Integrate the detection component with Person 1's updated dataset and retraining mechanism.
+
+•	Ensure that newly trained models can be used by the detection system.
+
+Shared responsibilities
+
+Both members will work together on:
+
+•	Literature review and identification of research gaps.
+
+•	Defining the problem statement and proposed solution.
+
+•	Designing the overall system architecture.
+
+•	Integrating the individual modules.
+
+•	Testing and validating the complete system.
+
+•	Analyzing experimental results.
+
+•	Preparing the research paper, presentation, and demonstration.
+
+
 ```bash
 pip install numpy pandas scikit-learn xgboost joblib matplotlib requests
 

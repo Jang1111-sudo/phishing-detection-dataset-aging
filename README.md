@@ -113,9 +113,57 @@ LaTeX source of the paper (`main.tex`), cover page (`cover.tex`, `cover.pdf`) an
 Requirements: Python 3 with `numpy`, `pandas`, `scikit-learn`, `xgboost`, `joblib`, `matplotlib` (and `requests` for the collector).
 Reported results were produced on Google Colab (Python 3.13, xgboost 3.4.1).
 
-##Personal Contribution
 
-1. Division of responsibilities
+
+
+```bash
+pip install numpy pandas scikit-learn xgboost joblib matplotlib requests
+
+# 1. Build feature matrices (writes ml/cache or features/cache; not included, ~180 MB)
+python features/build_features.py
+
+# 2. Baseline metrics and E2 (run from ml/)
+cd ml
+python train_evaluate.py --view host      # and --view full
+python update_experiment.py --view host
+cd ..
+
+# 3. Experiments
+python experiments/run_e1_aging.py
+python experiments/run_e3_poisoning.py
+
+# 4. Detection
+python ml/detector.py "http://example.com/login"
+python ml/app.py          # local web page on http://localhost:8000
+python ml/api.py          # local API for the Chrome extension (see ml/EXTENSION.md)
+
+# 5. Guarded retraining from user flags
+python flagging/verify_flags.py
+python ml/retrain.py
+```
+
+Seeds: model seed 42 (E1 also uses 43 and 44); the train/test split is fixed.
+
+## What is not included
+
+- **Trained models and feature caches** (`ml/models/`, `ml/cache/`): too large for GitHub (the RF model alone is ~196 MB). Regenerate with steps 1–2 above.
+- **Raw public datasets** – download them from the original sources:
+  UCI Phishing Websites; Mendeley *Web page phishing detection* (Hannousse & Yahiouche);
+  UCI *PhiUSIIL Phishing URL Dataset* (Prasad & Chandra). Place them under `datasets/` as referenced in `Preprocess.py`.
+- **Raw daily PhishTank snapshots and Tranco lists**: omitted for size. `Collect.py` downloads current ones
+  (a new download will not reproduce the 6 Nov 2026 snapshot exactly). `build_newdata.py` and `verify_flags.py`
+  expect copies in `datasets/newdata_input/`.
+
+## Notes and limitations
+
+- Only the URL string is analysed (no page content, no WHOIS), so look-alike pages on clean-looking domains can be missed.
+- The host-view model still has roughly 15% false positives on new legitimate sites; very popular sites are covered by the allow-list.
+- E3 is a simulation: fake flags are assumed never to appear in a phishing feed, and 70% of honest flags are assumed to be feed-listed.
+- The browser extension sends visited URLs only to the API on your own machine (`127.0.0.1`).
+- This repository is for research and education. Do not visit or enter data on real phishing pages.
+
+
+## Division of responsibilities
    
 Person 1 (Ryan) : Dataset management and model adaptability
 
@@ -231,50 +279,3 @@ Both members will work together on:
 •	Analyzing experimental results.
 
 •	Preparing the research paper, presentation, and demonstration.
-
-
-```bash
-pip install numpy pandas scikit-learn xgboost joblib matplotlib requests
-
-# 1. Build feature matrices (writes ml/cache or features/cache; not included, ~180 MB)
-python features/build_features.py
-
-# 2. Baseline metrics and E2 (run from ml/)
-cd ml
-python train_evaluate.py --view host      # and --view full
-python update_experiment.py --view host
-cd ..
-
-# 3. Experiments
-python experiments/run_e1_aging.py
-python experiments/run_e3_poisoning.py
-
-# 4. Detection
-python ml/detector.py "http://example.com/login"
-python ml/app.py          # local web page on http://localhost:8000
-python ml/api.py          # local API for the Chrome extension (see ml/EXTENSION.md)
-
-# 5. Guarded retraining from user flags
-python flagging/verify_flags.py
-python ml/retrain.py
-```
-
-Seeds: model seed 42 (E1 also uses 43 and 44); the train/test split is fixed.
-
-## What is not included
-
-- **Trained models and feature caches** (`ml/models/`, `ml/cache/`): too large for GitHub (the RF model alone is ~196 MB). Regenerate with steps 1–2 above.
-- **Raw public datasets** – download them from the original sources:
-  UCI Phishing Websites; Mendeley *Web page phishing detection* (Hannousse & Yahiouche);
-  UCI *PhiUSIIL Phishing URL Dataset* (Prasad & Chandra). Place them under `datasets/` as referenced in `Preprocess.py`.
-- **Raw daily PhishTank snapshots and Tranco lists**: omitted for size. `Collect.py` downloads current ones
-  (a new download will not reproduce the 6 Nov 2026 snapshot exactly). `build_newdata.py` and `verify_flags.py`
-  expect copies in `datasets/newdata_input/`.
-
-## Notes and limitations
-
-- Only the URL string is analysed (no page content, no WHOIS), so look-alike pages on clean-looking domains can be missed.
-- The host-view model still has roughly 15% false positives on new legitimate sites; very popular sites are covered by the allow-list.
-- E3 is a simulation: fake flags are assumed never to appear in a phishing feed, and 70% of honest flags are assumed to be feed-listed.
-- The browser extension sends visited URLs only to the API on your own machine (`127.0.0.1`).
-- This repository is for research and education. Do not visit or enter data on real phishing pages.
